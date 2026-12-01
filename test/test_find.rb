@@ -267,6 +267,72 @@ class TestFind < Test::Unit::TestCase
     }
   end
 
+  def test_lstat
+    Dir.mktmpdir {|d|
+      File.open("#{d}/a", "w"){}
+      Dir.mkdir("#{d}/b")
+      File.open("#{d}/b/a", "w"){}
+      a = []
+      Find.find(d, lstat: true) {|f, s| a << [f, s.ftype] }
+      assert_equal([[d, "directory"], ["#{d}/a", "file"], ["#{d}/b", "directory"], ["#{d}/b/a", "file"]], a)
+
+      a = Find.find(d, lstat: true).map {|f, s| [f, s.ftype] }
+      assert_equal([[d, "directory"], ["#{d}/a", "file"], ["#{d}/b", "directory"], ["#{d}/b/a", "file"]], a)
+    }
+  end
+
+  def test_lstat_dont_follow_symlink
+    Dir.mktmpdir {|d|
+      Dir.mkdir("#{d}/b")
+      begin
+        File.symlink("#{d}/b", "#{d}/c")
+      rescue NotImplementedError, Errno::EACCES
+        omit "symlink is not supported."
+      end
+      a = []
+      Find.find(d, lstat: true) {|f, s| a << [f, s.ftype] }
+      assert_equal([[d, "directory"], ["#{d}/b", "directory"], ["#{d}/c", "link"]], a)
+    }
+  end
+
+  def test_lstat_prune
+    Dir.mktmpdir {|d|
+      File.open("#{d}/a", "w"){}
+      Dir.mkdir("#{d}/b")
+      File.open("#{d}/b/a", "w"){}
+      Dir.mkdir("#{d}/c")
+      a = []
+      Find.find(d, lstat: true) {|f, s|
+        a << f
+        Find.prune if f == "#{d}/b"
+      }
+      assert_equal([d, "#{d}/a", "#{d}/b", "#{d}/c"], a)
+    }
+  end
+
+  def test_lstat_unsearchable_dir
+    omit "no meaning test on Windows" if /mswin|mingw/ =~ RUBY_PLATFORM
+    omit "skipped because root can read anything" if Process.uid == 0
+    Dir.mktmpdir {|d|
+      Dir.mkdir(dir = "#{d}/dir")
+      File.open(file = "#{dir}/foo", "w"){}
+      begin
+        File.chmod(0600, dir)
+        a = []
+        Find.find(d, lstat: true) {|f, s| a << [f, s&.ftype] }
+        assert_equal([[d, "directory"], [dir, "directory"], [file, nil]], a)
+
+        a = []
+        assert_raise_with_message(Errno::EACCES, /#{Regexp.quote(file)}/) do
+          Find.find(d, ignore_error: false, lstat: true) {|f, s| a << f }
+        end
+        assert_equal([d, dir], a)
+      ensure
+        File.chmod(0700, dir)
+      end
+    }
+  end
+
   def test_encoding_ascii
     Dir.mktmpdir {|d|
       File.open("#{d}/a", "w"){}

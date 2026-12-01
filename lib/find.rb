@@ -46,9 +46,18 @@ module Find
   # Find.find('lib') {|entry| raise Errno::ENOENT }
   # ```
   #
+  # When keyword argument `lstat` is given as `true`,
+  # also passes the block the File::Stat that `Find` gets from File.lstat for each path,
+  # or `nil` if that call raised an ignored exception:
+  #
+  # ```ruby
+  # size = 0
+  # Find.find('bin', lstat: true) {|path, stat| size += stat.size if stat&.file? }
+  # ```
+  #
   # With no block given, returns a new Enumerator.
-  def find(*paths, ignore_error: true) # :yield: path
-    block_given? or return enum_for(__method__, *paths, ignore_error: ignore_error)
+  def find(*paths, ignore_error: true, lstat: false) # :yield: path
+    block_given? or return enum_for(__method__, *paths, ignore_error: ignore_error, lstat: lstat)
 
     fs_encoding = Encoding.find("filesystem")
 
@@ -58,13 +67,15 @@ module Find
       ps = [path]
       while file = ps.shift
         catch(:prune) do
-          yield file.dup
+          yield file.dup unless lstat
           begin
             s = File.lstat(file)
           rescue Errno::ENOENT, Errno::EACCES, Errno::ENOTDIR, Errno::ELOOP, Errno::ENAMETOOLONG, Errno::EINVAL
             raise unless ignore_error
+            yield file.dup, nil if lstat
             next
           end
+          yield file.dup, s if lstat
           if s.directory? then
             begin
               fs = Dir.children(file, encoding: enc)
